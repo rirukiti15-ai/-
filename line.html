@@ -1,0 +1,1482 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GakuTalk - 学タブ向けLINE風チャット</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap');
+
+    body {
+      font-family: 'Noto Sans JP', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      overscroll-behavior: none;
+    }
+
+    .chat-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .chat-scroll::-webkit-scrollbar-thumb {
+      background: rgba(15, 23, 42, 0.18);
+      border-radius: 9999px;
+    }
+    .chat-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    .bubble-me {
+      border-top-right-radius: 4px;
+    }
+    .bubble-other {
+      border-top-left-radius: 4px;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 antialiased selection:bg-emerald-200">
+  <div id="app" class="h-screen w-full flex flex-col overflow-hidden">
+    <!-- 上部ヘッダー -->
+    <header class="bg-emerald-600 text-white px-3 sm:px-5 py-2.5 shadow-md flex items-center justify-between gap-2 shrink-0 z-20">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <button id="mobile-menu-btn" type="button" class="md:hidden p-2 rounded-xl bg-emerald-700/70 hover:bg-emerald-700 active:scale-95 transition" aria-label="ルーム一覧を開く">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+        <div class="w-9 h-9 rounded-2xl bg-white/15 flex items-center justify-center font-bold text-lg shrink-0">
+          GT
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 id="current-room-title" class="font-bold text-sm sm:text-base truncate">オンラインチャット</h1>
+            <span id="current-room-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-white/20 font-medium shrink-0">Botなし</span>
+          </div>
+          <p id="current-room-subtitle" class="text-xs text-emerald-100 truncate">合言葉で友だちとリアルタイムチャット＆通話</p>
+        </div>
+      </div>
+
+      <!-- 右側アクション -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button id="voice-call-btn" type="button" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-emerald-700 hover:bg-emerald-50 active:scale-95 font-semibold text-xs sm:text-sm shadow-sm transition">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+          </svg>
+          <span id="voice-btn-label">通話</span>
+        </button>
+
+        <button id="open-profile-btn" type="button" class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-emerald-700/80 hover:bg-emerald-700 active:scale-95 transition text-left max-w-[180px] sm:max-w-[240px]">
+          <div id="header-avatar" class="w-8 h-8 rounded-full bg-amber-400 text-slate-900 flex items-center justify-center font-bold text-sm overflow-hidden shrink-0">
+            😊
+          </div>
+          <div class="min-w-0 hidden sm:block">
+            <div id="header-name" class="text-xs font-bold truncate">なまえ未設定</div>
+            <div id="header-status" class="text-[11px] text-emerald-100 truncate">ひとこと未設定</div>
+          </div>
+        </button>
+      </div>
+    </header>
+
+    <!-- ボイス通話ステータスバー（通話中のみ表示） -->
+    <div id="voice-bar" class="hidden bg-slate-900 text-white px-4 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm shrink-0 z-10">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+        <span id="voice-status-text" class="truncate font-medium">ボイス通話に接続中...</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="toggle-mute-btn" type="button" class="px-3 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 font-medium transition">
+          ミュート: OFF
+        </button>
+        <button id="hangup-btn" type="button" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 font-semibold transition">
+          切る
+        </button>
+      </div>
+      <audio id="remote-audio" autoplay playsinline class="hidden"></audio>
+    </div>
+
+    <!-- メインエリア -->
+    <div class="flex-1 flex min-h-0 relative">
+      <!-- サイドバー（ルーム切替・オンライン接続設定） -->
+      <aside id="sidebar" class="w-72 sm:w-80 bg-white border-r border-slate-200 flex flex-col shrink-0 z-20 fixed md:static inset-y-0 left-0 transform -translate-x-full md:translate-x-0 transition-transform duration-200 pt-14 md:pt-0 shadow-xl md:shadow-none">
+        <div class="p-3 border-b border-slate-100">
+          <div class="text-xs font-bold text-slate-400 uppercase tracking-wider px-2 mb-2">ルーム</div>
+          <div class="space-y-1.5">
+            <button type="button" data-room="online" class="room-btn w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition bg-emerald-50 text-emerald-900 border border-emerald-200">
+              <div class="min-w-0">
+                <div class="font-bold text-sm flex items-center gap-1.5">
+                  <span>🌐</span>
+                  <span class="truncate">オンラインチャット</span>
+                </div>
+                <div class="text-[11px] text-emerald-700 truncate">Botなし・合言葉で接続</div>
+              </div>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white shrink-0">Botなし</span>
+            </button>
+
+            <button type="button" data-room="bot" class="room-btn w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition hover:bg-slate-100 text-slate-700 border border-transparent">
+              <div class="min-w-0">
+                <div class="font-bold text-sm flex items-center gap-1.5">
+                  <span>🤖</span>
+                  <span class="truncate">Botとお試し（練習）</span>
+                </div>
+                <div class="text-[11px] text-slate-500 truncate">送信やスタンプのテスト用</div>
+              </div>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 shrink-0">練習</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- オンライン合言葉パネル -->
+        <div id="online-panel" class="p-3 border-b border-slate-100 bg-slate-50/70 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-600">オンライン合言葉</span>
+            <span id="conn-state-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-medium">未接続</span>
+          </div>
+
+          <div class="flex gap-1.5">
+            <input id="passcode-input" type="text" maxlength="24" placeholder="例: GAKU-101" class="flex-1 min-w-0 px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            <button id="copy-passcode-btn" type="button" class="px-2.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-xs font-semibold text-slate-700 shrink-0">
+              コピー
+            </button>
+          </div>
+
+          <div class="flex gap-1.5">
+            <button id="connect-online-btn" type="button" class="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-bold transition">
+              合言葉で接続
+            </button>
+            <button id="random-passcode-btn" type="button" class="py-2 px-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold transition">
+              自動作成
+            </button>
+          </div>
+          <p class="text-[11px] text-slate-500 leading-relaxed">
+            同じ合言葉で友だちと接続できます（同一端末の別タブとも同期）。※このルームにはBotは入りません。
+          </p>
+        </div>
+
+        <!-- プロフィール＆履歴管理 -->
+        <div class="p-3 mt-auto space-y-2 border-t border-slate-100">
+          <button id="sidebar-profile-btn" type="button" class="w-full flex items-center gap-2.5 p-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200/80 transition text-left">
+            <div id="sidebar-avatar" class="w-10 h-10 rounded-full bg-amber-400 text-slate-900 flex items-center justify-center font-bold text-base overflow-hidden shrink-0">
+              😊
+            </div>
+            <div class="min-w-0 flex-1">
+              <div id="sidebar-name" class="text-sm font-bold text-slate-800 truncate">なまえ未設定</div>
+              <div id="sidebar-status" class="text-xs text-slate-500 truncate">ステータス（80文字以内）</div>
+            </div>
+          </button>
+
+          <div class="flex gap-1.5">
+            <button id="export-btn" type="button" class="flex-1 py-2 px-2.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-600 transition">
+              履歴保存
+            </button>
+            <button id="clear-room-btn" type="button" class="flex-1 py-2 px-2.5 rounded-xl bg-white border border-rose-200 hover:bg-rose-50 text-xs font-semibold text-rose-600 transition">
+              トーク削除
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- モバイルサイドバー背景 -->
+      <div id="sidebar-backdrop" class="hidden fixed inset-0 bg-slate-900/40 z-10 md:hidden"></div>
+
+      <!-- トーク画面本体 -->
+      <main class="flex-1 flex flex-col min-w-0 bg-[#eef4f8] relative">
+        <div id="message-list" class="flex-1 overflow-y-auto chat-scroll p-3 sm:p-5 space-y-3"></div>
+
+        <!-- 入力中表示 -->
+        <div id="typing-indicator" class="hidden px-4 pb-1 text-xs text-slate-500 font-medium"></div>
+
+        <!-- スタンプピッカー -->
+        <div id="stamp-picker" class="hidden bg-white border-t border-slate-200 p-3 shadow-lg">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold text-slate-600">スタンプを選ぶ</span>
+            <button id="close-stamp-btn" type="button" class="text-xs text-slate-400 hover:text-slate-600 px-2 py-0.5 rounded">閉じる</button>
+          </div>
+          <div id="stamp-grid" class="grid grid-cols-5 sm:grid-cols-9 gap-2"></div>
+        </div>
+
+        <!-- メッセージ入力バー -->
+        <footer class="bg-white border-t border-slate-200 p-2.5 sm:p-3 shrink-0">
+          <div class="flex items-end gap-1.5 sm:gap-2 max-w-5xl mx-auto">
+            <input id="media-file-input" type="file" accept="image/*,video/*" class="hidden" />
+
+            <button id="pick-media-btn" type="button" title="画像・GIF・動画を送信" class="p-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 transition shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+              </svg>
+            </button>
+
+            <button id="toggle-stamp-btn" type="button" title="スタンプを送信" class="p-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 transition shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </button>
+
+            <textarea id="message-input" rows="1" placeholder="メッセージを入力（Enterで送信 / Shift+Enterで改行）" class="flex-1 resize-none max-h-28 px-3.5 py-2.5 rounded-2xl bg-slate-100 focus:bg-white border border-transparent focus:border-emerald-500 focus:outline-none text-sm leading-relaxed transition"></textarea>
+
+            <button id="send-btn" type="button" class="px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold text-sm shadow-sm transition shrink-0">
+              送信
+            </button>
+          </div>
+          <div class="max-w-5xl mx-auto mt-1.5 flex items-center justify-between text-[11px] text-slate-400 px-1">
+            <span>画像・GIF（5MBまで）・動画（8MBまで）対応</span>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input id="send-as-peer-toggle" type="checkbox" class="rounded text-emerald-600 focus:ring-emerald-500" />
+              <span>相手として送信（テスト）</span>
+            </label>
+          </div>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <!-- プロフィール設定モーダル（名前・アイコン・80文字ステータス） -->
+  <div id="profile-modal" class="hidden fixed inset-0 bg-slate-900/50 z-40 flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h2 class="text-base font-bold text-slate-800">プロフィール設定</h2>
+        <button id="close-profile-btn" type="button" class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-600">✕</button>
+      </div>
+
+      <!-- アイコンプレビュー＆画像/絵文字選択 -->
+      <div class="flex items-center gap-4">
+        <div id="preview-avatar" class="w-16 h-16 rounded-full bg-amber-400 text-slate-900 flex items-center justify-center font-bold text-2xl overflow-hidden shrink-0 border-2 border-slate-200">
+          😊
+        </div>
+        <div class="space-y-2 flex-1 min-w-0">
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" class="emoji-preset px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-sm">😊</button>
+            <button type="button" class="emoji-preset px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-sm">😎</button>
+            <button type="button" class="emoji-preset px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-sm">🐱</button>
+            <button type="button" class="emoji-preset px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-sm">🐶</button>
+            <button type="button" class="emoji-preset px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-sm">🌟</button>
+            <button type="button" class="emoji-preset px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-sm">🎮</button>
+          </div>
+          <div class="flex items-center gap-2">
+            <label class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer">
+              画像アイコンを選択
+              <input id="avatar-file-input" type="file" accept="image/*" class="hidden" />
+            </label>
+            <button id="reset-avatar-btn" type="button" class="text-xs text-slate-500 hover:text-slate-700">絵文字に戻す</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- バッジカラー -->
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1.5">アイコン背景カラー</label>
+        <div id="color-swatches" class="flex items-center gap-2">
+          <button type="button" data-color="bg-amber-400 text-slate-900" class="color-btn w-7 h-7 rounded-full bg-amber-400 ring-offset-2"></button>
+          <button type="button" data-color="bg-emerald-500 text-white" class="color-btn w-7 h-7 rounded-full bg-emerald-500 ring-offset-2"></button>
+          <button type="button" data-color="bg-sky-500 text-white" class="color-btn w-7 h-7 rounded-full bg-sky-500 ring-offset-2"></button>
+          <button type="button" data-color="bg-rose-500 text-white" class="color-btn w-7 h-7 rounded-full bg-rose-500 ring-offset-2"></button>
+          <button type="button" data-color="bg-violet-500 text-white" class="color-btn w-7 h-7 rounded-full bg-violet-500 ring-offset-2"></button>
+          <button type="button" data-color="bg-slate-800 text-white" class="color-btn w-7 h-7 rounded-full bg-slate-800 ring-offset-2"></button>
+        </div>
+      </div>
+
+      <!-- 名前 -->
+      <div>
+        <label for="profile-name-input" class="block text-xs font-bold text-slate-600 mb-1">表示名</label>
+        <input id="profile-name-input" type="text" maxlength="24" placeholder="例: たろう" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm" />
+      </div>
+
+      <!-- ステータスメッセージ（80文字以内） -->
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label for="profile-status-input" class="text-xs font-bold text-slate-600">ひとこと・ステータス（80文字以内）</label>
+          <span id="status-char-count" class="text-xs font-semibold text-slate-500">0 / 80</span>
+        </div>
+        <textarea id="profile-status-input" rows="2" maxlength="80" placeholder="例: 数学の課題が終わらない〜！終わったら通話しよう" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm resize-none"></textarea>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button id="cancel-profile-btn" type="button" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700">キャンセル</button>
+        <button id="save-profile-btn" type="button" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white shadow-sm">保存する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 拡大ライトボックス（画像・GIF・動画） -->
+  <div id="lightbox-modal" class="hidden fixed inset-0 bg-slate-950/90 z-50 flex flex-col items-center justify-center p-4">
+    <button id="close-lightbox-btn" type="button" class="self-end mb-3 px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold">
+      閉じる ✕
+    </button>
+    <div id="lightbox-content" class="max-w-4xl max-h-[82vh] w-full flex items-center justify-center"></div>
+  </div>
+
+  <!-- 確認ダイアログ -->
+  <div id="confirm-modal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4">
+      <p id="confirm-message" class="text-sm font-medium text-slate-800 leading-relaxed"></p>
+      <div class="flex justify-end gap-2">
+        <button id="confirm-cancel-btn" type="button" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700">やめる</button>
+        <button id="confirm-ok-btn" type="button" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-bold text-white">実行する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast" class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 bg-slate-900/90 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-lg z-50 pointer-events-none"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'gakutalk_state_v1';
+      const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+      const MAX_VIDEO_BYTES = 8 * 1024 * 1024;
+
+      const STAMPS = [
+        { id: 'ok', label: '了解！', bg: '#dcfce7', stroke: '#15803d', text: 'OK!' },
+        { id: 'thanks', label: 'ありがとう', bg: '#fef3c7', stroke: '#b45309', text: 'THX' },
+        { id: 'fighting', label: 'がんばれ', bg: '#e0f2fe', stroke: '#0369a1', text: 'GO!' },
+        { id: 'laugh', label: 'わらい', bg: '#fae8ff', stroke: '#a21caf', text: 'LOL' },
+        { id: 'surprised', label: 'びっくり', bg: '#ffedd5', stroke: '#c2410c', text: '?!' },
+        { id: 'sleepy', label: 'ねむい', bg: '#e2e8f0', stroke: '#334155', text: 'Zzz' },
+        { id: 'love', label: 'いいね', bg: '#ffe4e6', stroke: '#be123c', text: '♥' },
+        { id: 'study', label: '勉強中', bg: '#ede9fe', stroke: '#6d28d9', text: 'STUDY' },
+        { id: 'bye', label: 'おつかれ', bg: '#ccfbf1', stroke: '#0f766e', text: 'BYE' }
+      ];
+
+      function nowTime() {
+        const d = new Date();
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mm = String(d.getMinutes()).padStart(2, '0');
+        return hh + ':' + mm;
+      }
+
+      function createDefaultState() {
+        return {
+          currentRoom: 'online',
+          passcode: 'GAKU-101',
+          profile: {
+            name: 'なまえ未設定',
+            status: '学タブから参加中！',
+            emoji: '😊',
+            colorClass: 'bg-amber-400 text-slate-900',
+            avatarDataUrl: ''
+          },
+          rooms: {
+            online: [],
+            bot: [
+              {
+                id: 'bot-welcome-1',
+                sender: 'bot',
+                senderName: '練習Bot',
+                senderStatus: '自動お返事テスト用Bot（オンラインルームには入りません）',
+                senderEmoji: '🤖',
+                senderColor: 'bg-sky-500 text-white',
+                senderAvatar: '',
+                type: 'text',
+                text: 'ここはBotとお試しできる練習ルームだよ。メッセージや画像・GIF・動画・スタンプを試してみてね！',
+                time: nowTime(),
+                read: true
+              }
+            ]
+          }
+        };
+      }
+
+      function loadState() {
+        const fallback = createDefaultState();
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return fallback;
+          const parsed = JSON.parse(raw);
+          const merged = {
+            currentRoom: parsed.currentRoom === 'bot' ? 'bot' : 'online',
+            passcode: typeof parsed.passcode === 'string' && parsed.passcode.trim() ? parsed.passcode.trim() : 'GAKU-101',
+            profile: Object.assign({}, fallback.profile, parsed.profile || {}),
+            rooms: {
+              online: Array.isArray(parsed.rooms && parsed.rooms.online) ? parsed.rooms.online : [],
+              bot: Array.isArray(parsed.rooms && parsed.rooms.bot) ? parsed.rooms.bot : fallback.rooms.bot
+            }
+          };
+          merged.profile.status = String(merged.profile.status || '').slice(0, 80);
+          return merged;
+        } catch (err) {
+          return fallback;
+        }
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (err) {
+          showToast('保存容量の上限に近づいています。履歴削除をお試しください。');
+        }
+      }
+
+      let state = loadState();
+      let tempAvatarDataUrl = state.profile.avatarDataUrl || '';
+      let tempEmoji = state.profile.emoji || '😊';
+      let tempColorClass = state.profile.colorClass || 'bg-amber-400 text-slate-900';
+      let confirmCallback = null;
+      let toastTimer = null;
+      let typingTimer = null;
+
+      let bcChannel = null;
+      const clientId = 'c_' + Math.random().toString(36).slice(2, 10);
+
+      let peer = null;
+      let dataConns = [];
+      let activeCall = null;
+      let localStream = null;
+      let isMuted = false;
+      let isInVoice = false;
+      let isConnectedOnline = false;
+
+      const els = {
+        mobileMenuBtn: document.getElementById('mobile-menu-btn'),
+        sidebar: document.getElementById('sidebar'),
+        sidebarBackdrop: document.getElementById('sidebar-backdrop'),
+        currentRoomTitle: document.getElementById('current-room-title'),
+        currentRoomBadge: document.getElementById('current-room-badge'),
+        currentRoomSubtitle: document.getElementById('current-room-subtitle'),
+        voiceCallBtn: document.getElementById('voice-call-btn'),
+        voiceBtnLabel: document.getElementById('voice-btn-label'),
+        voiceBar: document.getElementById('voice-bar'),
+        voiceStatusText: document.getElementById('voice-status-text'),
+        toggleMuteBtn: document.getElementById('toggle-mute-btn'),
+        hangupBtn: document.getElementById('hangup-btn'),
+        remoteAudio: document.getElementById('remote-audio'),
+        openProfileBtn: document.getElementById('open-profile-btn'),
+        sidebarProfileBtn: document.getElementById('sidebar-profile-btn'),
+        headerAvatar: document.getElementById('header-avatar'),
+        headerName: document.getElementById('header-name'),
+        headerStatus: document.getElementById('header-status'),
+        sidebarAvatar: document.getElementById('sidebar-avatar'),
+        sidebarName: document.getElementById('sidebar-name'),
+        sidebarStatus: document.getElementById('sidebar-status'),
+        onlinePanel: document.getElementById('online-panel'),
+        connStateBadge: document.getElementById('conn-state-badge'),
+        passcodeInput: document.getElementById('passcode-input'),
+        copyPasscodeBtn: document.getElementById('copy-passcode-btn'),
+        connectOnlineBtn: document.getElementById('connect-online-btn'),
+        randomPasscodeBtn: document.getElementById('random-passcode-btn'),
+        exportBtn: document.getElementById('export-btn'),
+        clearRoomBtn: document.getElementById('clear-room-btn'),
+        messageList: document.getElementById('message-list'),
+        typingIndicator: document.getElementById('typing-indicator'),
+        stampPicker: document.getElementById('stamp-picker'),
+        stampGrid: document.getElementById('stamp-grid'),
+        closeStampBtn: document.getElementById('close-stamp-btn'),
+        mediaFileInput: document.getElementById('media-file-input'),
+        pickMediaBtn: document.getElementById('pick-media-btn'),
+        toggleStampBtn: document.getElementById('toggle-stamp-btn'),
+        messageInput: document.getElementById('message-input'),
+        sendBtn: document.getElementById('send-btn'),
+        sendAsPeerToggle: document.getElementById('send-as-peer-toggle'),
+        profileModal: document.getElementById('profile-modal'),
+        closeProfileBtn: document.getElementById('close-profile-btn'),
+        cancelProfileBtn: document.getElementById('cancel-profile-btn'),
+        saveProfileBtn: document.getElementById('save-profile-btn'),
+        previewAvatar: document.getElementById('preview-avatar'),
+        avatarFileInput: document.getElementById('avatar-file-input'),
+        resetAvatarBtn: document.getElementById('reset-avatar-btn'),
+        profileNameInput: document.getElementById('profile-name-input'),
+        profileStatusInput: document.getElementById('profile-status-input'),
+        statusCharCount: document.getElementById('status-char-count'),
+        lightboxModal: document.getElementById('lightbox-modal'),
+        closeLightboxBtn: document.getElementById('close-lightbox-btn'),
+        lightboxContent: document.getElementById('lightbox-content'),
+        confirmModal: document.getElementById('confirm-modal'),
+        confirmMessage: document.getElementById('confirm-message'),
+        confirmCancelBtn: document.getElementById('confirm-cancel-btn'),
+        confirmOkBtn: document.getElementById('confirm-ok-btn'),
+        toast: document.getElementById('toast')
+      };
+
+      function showToast(msg) {
+        els.toast.textContent = msg;
+        els.toast.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          els.toast.classList.add('hidden');
+        }, 2600);
+      }
+
+      function openConfirm(message, onOk) {
+        confirmCallback = onOk;
+        els.confirmMessage.textContent = message;
+        els.confirmModal.classList.remove('hidden');
+      }
+
+      function closeConfirm() {
+        confirmCallback = null;
+        els.confirmModal.classList.add('hidden');
+      }
+
+      function renderAvatarInto(container, avatarDataUrl, emoji, colorClass) {
+        container.className = container.className.replace(/\bbg-\S+|\btext-\S+/g, '').trim();
+        if (avatarDataUrl) {
+          container.innerHTML = '';
+          const img = document.createElement('img');
+          img.src = avatarDataUrl;
+          img.alt = 'アイコン';
+          img.className = 'w-full h-full object-cover';
+          container.appendChild(img);
+        } else {
+          container.classList.add(...(colorClass || 'bg-amber-400 text-slate-900').split(' '));
+          container.textContent = emoji || '😊';
+        }
+      }
+
+      function renderProfileUI() {
+        const p = state.profile;
+        const displayName = (p.name || '').trim() || 'なまえ未設定';
+        const displayStatus = (p.status || '').trim() || 'ひとこと未設定';
+
+        els.headerName.textContent = displayName;
+        els.headerStatus.textContent = displayStatus;
+        els.sidebarName.textContent = displayName;
+        els.sidebarStatus.textContent = displayStatus;
+
+        renderAvatarInto(els.headerAvatar, p.avatarDataUrl, p.emoji, p.colorClass);
+        renderAvatarInto(els.sidebarAvatar, p.avatarDataUrl, p.emoji, p.colorClass);
+      }
+
+      function createStampSvg(stamp, sizeClass) {
+        const svgNS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNS, 'svg');
+        svg.setAttribute('viewBox', '0 0 120 120');
+        svg.setAttribute('class', sizeClass || 'w-24 h-24');
+
+        const circle = document.createElementNS(svgNS, 'circle');
+        circle.setAttribute('cx', '60');
+        circle.setAttribute('cy', '60');
+        circle.setAttribute('r', '52');
+        circle.setAttribute('fill', stamp.bg);
+        circle.setAttribute('stroke', stamp.stroke);
+        circle.setAttribute('stroke-width', '5');
+        svg.appendChild(circle);
+
+        const badgeText = document.createElementNS(svgNS, 'text');
+        badgeText.setAttribute('x', '60');
+        badgeText.setAttribute('y', '56');
+        badgeText.setAttribute('text-anchor', 'middle');
+        badgeText.setAttribute('fill', stamp.stroke);
+        badgeText.setAttribute('font-size', stamp.text.length > 3 ? '18' : '24');
+        badgeText.setAttribute('font-weight', '800');
+        badgeText.textContent = stamp.text;
+        svg.appendChild(badgeText);
+
+        const caption = document.createElementNS(svgNS, 'text');
+        caption.setAttribute('x', '60');
+        caption.setAttribute('y', '84');
+        caption.setAttribute('text-anchor', 'middle');
+        caption.setAttribute('fill', '#1e293b');
+        caption.setAttribute('font-size', '14');
+        caption.setAttribute('font-weight', '700');
+        caption.textContent = stamp.label;
+        svg.appendChild(caption);
+
+        return svg;
+      }
+
+      function renderStampPicker() {
+        els.stampGrid.innerHTML = '';
+        STAMPS.forEach(function (stamp) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.title = stamp.label;
+          btn.className = 'p-1.5 rounded-2xl hover:bg-slate-100 active:scale-95 transition flex flex-col items-center';
+          btn.appendChild(createStampSvg(stamp, 'w-12 h-12'));
+          btn.addEventListener('click', function () {
+            sendStampMessage(stamp);
+            els.stampPicker.classList.add('hidden');
+          });
+          els.stampGrid.appendChild(btn);
+        });
+      }
+
+      function renderRoomHeader() {
+        const isOnline = state.currentRoom === 'online';
+        document.querySelectorAll('.room-btn').forEach(function (btn) {
+          const active = btn.getAttribute('data-room') === state.currentRoom;
+          btn.className = 'room-btn w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition border ' +
+            (active
+              ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+              : 'hover:bg-slate-100 text-slate-700 border-transparent');
+        });
+
+        els.onlinePanel.classList.toggle('hidden', !isOnline);
+
+        if (isOnline) {
+          els.currentRoomTitle.textContent = 'オンラインチャット';
+          els.currentRoomBadge.textContent = 'Botなし';
+          els.currentRoomSubtitle.textContent = '合言葉: ' + state.passcode + '（Botは入りません）';
+        } else {
+          els.currentRoomTitle.textContent = 'Botとお試し（練習）';
+          els.currentRoomBadge.textContent = '練習';
+          els.currentRoomSubtitle.textContent = '送信・画像・GIF・動画・スタンプのテストルーム';
+        }
+      }
+
+      function openLightbox(elementFactory) {
+        els.lightboxContent.innerHTML = '';
+        els.lightboxContent.appendChild(elementFactory());
+        els.lightboxModal.classList.remove('hidden');
+      }
+
+      function renderMessages() {
+        const room = state.currentRoom;
+        const list = state.rooms[room] || [];
+        els.messageList.innerHTML = '';
+
+        if (list.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'h-full flex flex-col items-center justify-center text-center text-slate-400 px-4 py-12 select-none';
+          empty.innerHTML =
+            '<div class="text-3xl mb-2">💬</div>' +
+            '<p class="text-sm font-bold text-slate-500">まだメッセージはありません</p>' +
+            '<p class="text-xs mt-1">メッセージ・スタンプ・画像・GIF・動画を送ってみましょう</p>';
+          els.messageList.appendChild(empty);
+          return;
+        }
+
+        list.forEach(function (msg) {
+          const isMe = msg.sender === 'me';
+          const row = document.createElement('div');
+          row.className = 'flex items-end gap-2 ' + (isMe ? 'justify-end' : 'justify-start');
+
+          if (!isMe) {
+            const av = document.createElement('div');
+            av.className = 'w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm overflow-hidden shrink-0 self-start mt-1';
+            renderAvatarInto(av, msg.senderAvatar || '', msg.senderEmoji || '👤', msg.senderColor || 'bg-slate-300 text-slate-800');
+            row.appendChild(av);
+          }
+
+          const col = document.createElement('div');
+          col.className = 'flex flex-col max-w-[78%] sm:max-w-[65%] ' + (isMe ? 'items-end' : 'items-start');
+
+          if (!isMe) {
+            const meta = document.createElement('div');
+            meta.className = 'flex items-center gap-1.5 px-1 mb-0.5 text-[11px] text-slate-600 min-w-0';
+            const nm = document.createElement('span');
+            nm.className = 'font-bold truncate';
+            nm.textContent = msg.senderName || 'あいて';
+            meta.appendChild(nm);
+            if (msg.senderStatus) {
+              const st = document.createElement('span');
+              st.className = 'text-slate-400 truncate max-w-[160px]';
+              st.textContent = '・' + msg.senderStatus;
+              meta.appendChild(st);
+            }
+            col.appendChild(meta);
+          }
+
+          const bubbleWrap = document.createElement('div');
+          bubbleWrap.className = 'flex items-end gap-1.5 ' + (isMe ? 'flex-row-reverse' : 'flex-row');
+
+          if (msg.type === 'stamp') {
+            const stampObj = STAMPS.find(function (s) { return s.id === msg.stampId; }) || STAMPS[0];
+            const stampBox = document.createElement('div');
+            stampBox.className = 'p-1 rounded-2xl';
+            stampBox.appendChild(createStampSvg(stampObj, 'w-28 h-28'));
+            bubbleWrap.appendChild(stampBox);
+          } else if (msg.type === 'image') {
+            const card = document.createElement('div');
+            card.className = 'bg-white p-1.5 rounded-2xl shadow-sm border border-slate-200/70 cursor-pointer';
+            const img = document.createElement('img');
+            img.src = msg.mediaUrl;
+            img.alt = msg.fileName || (msg.isGif ? 'GIF' : '画像');
+            img.className = 'max-h-60 max-w-full rounded-xl object-contain block';
+            card.appendChild(img);
+
+            if (msg.isGif) {
+              const badge = document.createElement('span');
+              badge.className = 'inline-block mt-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-800';
+              badge.textContent = 'GIF';
+              card.appendChild(badge);
+            }
+
+            card.addEventListener('click', function () {
+              openLightbox(function () {
+                const fullImg = document.createElement('img');
+                fullImg.src = msg.mediaUrl;
+                fullImg.alt = msg.fileName || '拡大表示';
+                fullImg.className = 'max-h-[80vh] max-w-full rounded-2xl object-contain';
+                return fullImg;
+              });
+            });
+            bubbleWrap.appendChild(card);
+          } else if (msg.type === 'video') {
+            const card = document.createElement('div');
+            card.className = 'bg-white p-1.5 rounded-2xl shadow-sm border border-slate-200/70 space-y-1';
+            const video = document.createElement('video');
+            video.src = msg.mediaUrl;
+            video.controls = true;
+            video.playsInline = true;
+            video.preload = 'metadata';
+            video.className = 'max-h-60 max-w-full rounded-xl bg-black block';
+            card.appendChild(video);
+
+            const bar = document.createElement('div');
+            bar.className = 'flex items-center justify-between px-1 text-[11px] text-slate-500';
+            const label = document.createElement('span');
+            label.textContent = msg.fileName || '動画';
+            const expandBtn = document.createElement('button');
+            expandBtn.type = 'button';
+            expandBtn.className = 'text-emerald-700 font-bold hover:underline';
+            expandBtn.textContent = '大きく見る';
+            expandBtn.addEventListener('click', function () {
+              openLightbox(function () {
+                const bigVid = document.createElement('video');
+                bigVid.src = msg.mediaUrl;
+                bigVid.controls = true;
+                bigVid.autoplay = true;
+                bigVid.playsInline = true;
+                bigVid.className = 'max-h-[80vh] max-w-full rounded-2xl bg-black';
+                return bigVid;
+              });
+            });
+            bar.appendChild(label);
+            bar.appendChild(expandBtn);
+            card.appendChild(bar);
+            bubbleWrap.appendChild(card);
+          } else {
+            const bubble = document.createElement('div');
+            bubble.className = 'px-3.5 py-2 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap break-words shadow-sm ' +
+              (isMe
+                ? 'bg-emerald-600 text-white bubble-me'
+                : 'bg-white text-slate-800 border border-slate-200/70 bubble-other');
+            bubble.textContent = msg.text || '';
+            bubbleWrap.appendChild(bubble);
+          }
+
+          const info = document.createElement('div');
+          info.className = 'text-[10px] text-slate-400 leading-tight shrink-0 ' + (isMe ? 'text-right' : 'text-left');
+          if (isMe && msg.read) {
+            const readEl = document.createElement('div');
+            readEl.className = 'font-bold text-emerald-700';
+            readEl.textContent = '既読';
+            info.appendChild(readEl);
+          }
+          const timeEl = document.createElement('div');
+          timeEl.textContent = msg.time || nowTime();
+          info.appendChild(timeEl);
+          bubbleWrap.appendChild(info);
+
+          col.appendChild(bubbleWrap);
+          row.appendChild(col);
+          els.messageList.appendChild(row);
+        });
+
+        els.messageList.scrollTop = els.messageList.scrollHeight;
+      }
+
+      function buildSenderMeta(asPeer) {
+        if (asPeer) {
+          return {
+            sender: 'peer',
+            senderName: 'あいて',
+            senderStatus: 'テスト送信',
+            senderEmoji: '🙂',
+            senderColor: 'bg-violet-500 text-white',
+            senderAvatar: ''
+          };
+        }
+        return {
+          sender: 'me',
+          senderName: (state.profile.name || '').trim() || 'なまえ未設定',
+          senderStatus: String(state.profile.status || '').slice(0, 80),
+          senderEmoji: state.profile.emoji || '😊',
+          senderColor: state.profile.colorClass || 'bg-amber-400 text-slate-900',
+          senderAvatar: state.profile.avatarDataUrl || ''
+        };
+      }
+
+      function appendMessageToRoom(room, msg, broadcastToPeer) {
+        if (!state.rooms[room]) state.rooms[room] = [];
+        if (state.rooms[room].some(function (m) { return m.id === msg.id; })) return;
+
+        state.rooms[room].push(msg);
+        saveState();
+
+        if (state.currentRoom === room) {
+          renderMessages();
+        }
+
+        if (broadcastToPeer && room === 'online' && msg.sender === 'me') {
+          const outgoing = Object.assign({}, msg, { sender: 'peer', read: true });
+          sendToPeerAndTabs({ kind: 'chat-message', payload: outgoing });
+        }
+
+        if (room === 'bot' && msg.sender === 'me') {
+          scheduleBotReply(msg);
+        }
+      }
+
+      function scheduleBotReply(userMsg) {
+        if (state.currentRoom !== 'bot') return;
+        els.typingIndicator.textContent = '練習Botが入力中...';
+        els.typingIndicator.classList.remove('hidden');
+
+        setTimeout(function () {
+          els.typingIndicator.classList.add('hidden');
+          if (state.currentRoom !== 'bot') return;
+
+          let replyText = 'メッセージ受け取ったよ！';
+          if (userMsg.type === 'stamp') {
+            replyText = 'スタンプありがとう！いい感じだね。';
+          } else if (userMsg.type === 'image') {
+            replyText = userMsg.isGif ? '動くGIFだね！しっかり届いてるよ。' : '画像ありがとう！きれいに見えたよ。';
+          } else if (userMsg.type === 'video') {
+            replyText = '動画も送れたね！再生もバッチリだよ。';
+          } else if (userMsg.text) {
+            replyText = '「' + userMsg.text.slice(0, 30) + '」だね！ほかにも試してみてね。';
+          }
+
+          appendMessageToRoom('bot', {
+            id: 'bot_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            sender: 'bot',
+            senderName: '練習Bot',
+            senderStatus: '自動お返事テスト用Bot',
+            senderEmoji: '🤖',
+            senderColor: 'bg-sky-500 text-white',
+            senderAvatar: '',
+            type: 'text',
+            text: replyText,
+            time: nowTime(),
+            read: true
+          }, false);
+        }, 650);
+      }
+
+      function sendTextMessage() {
+        const text = els.messageInput.value.trim();
+        if (!text) return;
+        const asPeer = els.sendAsPeerToggle.checked;
+        const meta = buildSenderMeta(asPeer);
+
+        const msg = Object.assign({}, meta, {
+          id: 'm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          type: 'text',
+          text: text,
+          time: nowTime(),
+          read: state.currentRoom === 'bot' || asPeer
+        });
+
+        els.messageInput.value = '';
+        els.messageInput.style.height = 'auto';
+        appendMessageToRoom(state.currentRoom, msg, !asPeer);
+      }
+
+      function sendStampMessage(stamp) {
+        const asPeer = els.sendAsPeerToggle.checked;
+        const meta = buildSenderMeta(asPeer);
+        const msg = Object.assign({}, meta, {
+          id: 's_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          type: 'stamp',
+          stampId: stamp.id,
+          time: nowTime(),
+          read: state.currentRoom === 'bot' || asPeer
+        });
+        appendMessageToRoom(state.currentRoom, msg, !asPeer);
+      }
+
+      function compressImageFile(file, callback) {
+        const isGif = file.type === 'image/gif' || /\.gif$/i.test(file.name);
+        if (isGif) {
+          const reader = new FileReader();
+          reader.onload = function () {
+            callback(reader.result, true);
+          };
+          reader.readAsDataURL(file);
+          return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = function () {
+          const img = new Image();
+          img.onload = function () {
+            const maxDim = 800;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w > h) {
+                h = Math.round((h * maxDim) / w);
+                w = maxDim;
+              } else {
+                w = Math.round((w * maxDim) / h);
+                h = maxDim;
+              }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            callback(canvas.toDataURL('image/jpeg', 0.85), false);
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      }
+
+      function handleMediaFile(file) {
+        if (!file) return;
+        const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v)$/i.test(file.name);
+        const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name);
+
+        if (isVideo) {
+          if (file.size > MAX_VIDEO_BYTES) {
+            showToast('動画は8MB以下にしてください');
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = function () {
+            const asPeer = els.sendAsPeerToggle.checked;
+            const meta = buildSenderMeta(asPeer);
+            const msg = Object.assign({}, meta, {
+              id: 'v_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+              type: 'video',
+              mediaUrl: reader.result,
+              fileName: file.name,
+              time: nowTime(),
+              read: state.currentRoom === 'bot' || asPeer
+            });
+            appendMessageToRoom(state.currentRoom, msg, !asPeer);
+          };
+          reader.readAsDataURL(file);
+          return;
+        }
+
+        if (isImage) {
+          if (file.size > MAX_IMAGE_BYTES) {
+            showToast('画像・GIFは5MB以下にしてください');
+            return;
+          }
+          compressImageFile(file, function (dataUrl, isGif) {
+            const asPeer = els.sendAsPeerToggle.checked;
+            const meta = buildSenderMeta(asPeer);
+            const msg = Object.assign({}, meta, {
+              id: 'i_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+              type: 'image',
+              mediaUrl: dataUrl,
+              fileName: file.name,
+              isGif: isGif,
+              time: nowTime(),
+              read: state.currentRoom === 'bot' || asPeer
+            });
+            appendMessageToRoom(state.currentRoom, msg, !asPeer);
+          });
+          return;
+        }
+
+        showToast('画像・GIF・動画ファイルを選んでください');
+      }
+
+      // リアルタイム同期（BroadcastChannel + PeerJS）
+      function setupBroadcastChannel() {
+        try {
+          if ('BroadcastChannel' in window) {
+            bcChannel = new BroadcastChannel('gakutalk_sync_v1');
+            bcChannel.onmessage = function (ev) {
+              const data = ev.data;
+              if (!data || data.senderClientId === clientId) return;
+              if (data.passcode !== state.passcode) return;
+              handleIncomingSyncPacket(data);
+            };
+          }
+        } catch (err) {
+          bcChannel = null;
+        }
+      }
+
+      function sendToPeerAndTabs(packet) {
+        const fullPacket = Object.assign({}, packet, {
+          senderClientId: clientId,
+          passcode: state.passcode
+        });
+
+        if (bcChannel) {
+          try {
+            bcChannel.postMessage(fullPacket);
+          } catch (err) {}
+        }
+
+        dataConns.forEach(function (conn) {
+          if (conn && conn.open) {
+            try {
+              conn.send(fullPacket);
+            } catch (err) {}
+          }
+        });
+      }
+
+      function handleIncomingSyncPacket(data) {
+        if (data.kind === 'chat-message' && data.payload) {
+          const incoming = Object.assign({}, data.payload, { sender: 'peer', read: true });
+          appendMessageToRoom('online', incoming, false);
+        } else if (data.kind === 'typing') {
+          if (state.currentRoom === 'online') {
+            if (data.isTyping) {
+              els.typingIndicator.textContent = (data.name || 'あいて') + 'が入力中...';
+              els.typingIndicator.classList.remove('hidden');
+            } else {
+              els.typingIndicator.classList.add('hidden');
+            }
+          }
+        }
+      }
+
+      function sanitizePeerCode(code) {
+        return String(code || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      }
+
+      function setConnBadge(text, active) {
+        els.connStateBadge.textContent = text;
+        els.connStateBadge.className = 'text-[11px] px-2 py-0.5 rounded-full font-medium ' +
+          (active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700');
+      }
+
+      function bindDataConn(conn) {
+        conn.on('open', function () {
+          if (!dataConns.includes(conn)) dataConns.push(conn);
+          isConnectedOnline = true;
+          setConnBadge('接続中', true);
+          showToast('オンライン接続しました');
+        });
+        conn.on('data', function (data) {
+          if (data && data.senderClientId !== clientId) {
+            handleIncomingSyncPacket(data);
+          }
+        });
+        conn.on('close', function () {
+          dataConns = dataConns.filter(function (c) { return c !== conn; });
+          if (dataConns.length === 0) {
+            setConnBadge('タブ同期 / 待機中', isConnectedOnline);
+          }
+        });
+      }
+
+      function connectOnlineRoom() {
+        const rawCode = (els.passcodeInput.value || '').trim() || 'GAKU-101';
+        state.passcode = rawCode.slice(0, 24);
+        els.passcodeInput.value = state.passcode;
+        saveState();
+        renderRoomHeader();
+
+        if (peer) {
+          try { peer.destroy(); } catch (err) {}
+          peer = null;
+        }
+        dataConns = [];
+        isConnectedOnline = true;
+        setConnBadge('タブ同期 / 接続中', true);
+
+        const slug = sanitizePeerCode(state.passcode) || 'gaku101';
+        const hostPeerId = 'gt_host_' + slug;
+        const guestPeerId = 'gt_peer_' + slug + '_' + Math.random().toString(36).slice(2, 6);
+
+        if (typeof Peer === 'undefined') {
+          showToast('別タブ同期モードで接続しました');
+          return;
+        }
+
+        try {
+          const p = new Peer(hostPeerId, { debug: 0 });
+          peer = p;
+
+          p.on('open', function () {
+            setConnBadge('オンライン待機中', true);
+            showToast('合言葉「' + state.passcode + '」で待機中');
+          });
+
+          p.on('connection', function (conn) {
+            bindDataConn(conn);
+          });
+
+          p.on('call', function (call) {
+            if (!localStream) {
+              navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false })
+                .then(function (stream) {
+                  localStream = stream;
+                  activeCall = call;
+                  isInVoice = true;
+                  updateVoiceUI('通話中');
+                  call.answer(stream);
+                  bindCallStream(call);
+                })
+                .catch(function () {
+                  showToast('マイクが許可されなかったため通話を受けられません');
+                });
+            } else {
+              activeCall = call;
+              isInVoice = true;
+              updateVoiceUI('通話中');
+              call.answer(localStream);
+              bindCallStream(call);
+            }
+          });
+
+          p.on('error', function (err) {
+            if (err && err.type === 'unavailable-id') {
+              try { p.destroy(); } catch (e) {}
+              const guestPeer = new Peer(guestPeerId, { debug: 0 });
+              peer = guestPeer;
+              guestPeer.on('open', function () {
+                const conn = guestPeer.connect(hostPeerId);
+                bindDataConn(conn);
+              });
+              guestPeer.on('call', function (call) {
+                if (localStream) {
+                  activeCall = call;
+                  isInVoice = true;
+                  updateVoiceUI('通話中');
+                  call.answer(localStream);
+                  bindCallStream(call);
+                }
+              });
+              guestPeer.on('error', function () {
+                setConnBadge('タブ同期モード', true);
+              });
+            } else {
+              setConnBadge('タブ同期モード', true);
+            }
+          });
+        } catch (err) {
+          setConnBadge('タブ同期モード', true);
+        }
+      }
+
+      // ボイス通話
+      function updateVoiceUI(statusText) {
+        els.voiceBar.classList.toggle('hidden', !isInVoice);
+        els.voiceBtnLabel.textContent = isInVoice ? '通話中' : '通話';
+        if (statusText) {
+          els.voiceStatusText.textContent = statusText;
+        }
+        els.toggleMuteBtn.textContent = 'ミュート: ' + (isMuted ? 'ON' : 'OFF');
+      }
+
+      function bindCallStream(call) {
+        call.on('stream', function (remoteStream) {
+          els.remoteAudio.srcObject = remoteStream;
+          els.remoteAudio.play().catch(function () {});
+          updateVoiceUI('相手と通話中（合言葉: ' + state.passcode + '）');
+        });
+        call.on('close', function () {
+          hangupVoice();
+        });
+      }
+
+      function startVoiceCall() {
+        if (state.currentRoom !== 'online') {
+          showToast('通話は「オンラインチャット」で使えます');
+          return;
+        }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showToast('このブラウザではマイク通話が使えません');
+          return;
+        }
+
+        navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+          video: false
+        }).then(function (stream) {
+          localStream = stream;
+          isMuted = false;
+          isInVoice = true;
+          updateVoiceUI('マイク準備完了（相手待機中）');
+
+          const slug = sanitizePeerCode(state.passcode) || 'gaku101';
+          const targetHostId = 'gt_host_' + slug;
+          if (peer && !peer.destroyed) {
+            try {
+              const call = peer.call(targetHostId, stream);
+              if (call) {
+                activeCall = call;
+                bindCallStream(call);
+              }
+            } catch (err) {}
+          }
+        }).catch(function () {
+          showToast('マイクの使用が許可されませんでした');
+        });
+      }
+
+      function hangupVoice() {
+        if (activeCall) {
+          try { activeCall.close(); } catch (err) {}
+          activeCall = null;
+        }
+        if (localStream) {
+          localStream.getTracks().forEach(function (t) { t.stop(); });
+          localStream = null;
+        }
+        els.remoteAudio.srcObject = null;
+        isMuted = false;
+        isInVoice = false;
+        updateVoiceUI('');
+      }
+
+      // プロフィールモーダル
+      function openProfileModal() {
+        tempAvatarDataUrl = state.profile.avatarDataUrl || '';
+        tempEmoji = state.profile.emoji || '😊';
+        tempColorClass = state.profile.colorClass || 'bg-amber-400 text-slate-900';
+
+        els.profileNameInput.value = state.profile.name || '';
+        els.profileStatusInput.value = (state.profile.status || '').slice(0, 80);
+        updateStatusCount();
+        updateColorSelection();
+        renderAvatarInto(els.previewAvatar, tempAvatarDataUrl, tempEmoji, tempColorClass);
+        els.profileModal.classList.remove('hidden');
+      }
+
+      function closeProfileModal() {
+        els.profileModal.classList.add('hidden');
+      }
+
+      function updateStatusCount() {
+        const len = (els.profileStatusInput.value || '').length;
+        els.statusCharCount.textContent = len + ' / 80';
+        els.statusCharCount.className = 'text-xs font-semibold ' + (len >= 80 ? 'text-rose-600' : 'text-slate-500');
+      }
+
+      function updateColorSelection() {
+        document.querySelectorAll('.color-btn').forEach(function (btn) {
+          const active = btn.getAttribute('data-color') === tempColorClass;
+          btn.classList.toggle('ring-2', active);
+          btn.classList.toggle('ring-slate-900', active);
+        });
+      }
+
+      function saveProfileFromModal() {
+        const nameVal = (els.profileNameInput.value || '').trim() || 'なまえ未設定';
+        const statusVal = (els.profileStatusInput.value || '').slice(0, 80);
+
+        state.profile = {
+          name: nameVal,
+          status: statusVal,
+          emoji: tempEmoji,
+          colorClass: tempColorClass,
+          avatarDataUrl: tempAvatarDataUrl
+        };
+        saveState();
+        renderProfileUI();
+        closeProfileModal();
+        showToast('プロフィールを保存しました');
+      }
+
+      function bindEvents() {
+        els.mobileMenuBtn.addEventListener('click', function () {
+          els.sidebar.classList.remove('-translate-x-full');
+          els.sidebarBackdrop.classList.remove('hidden');
+        });
+
+        els.sidebarBackdrop.addEventListener('click', function () {
+          els.sidebar.classList.add('-translate-x-full');
+          els.sidebarBackdrop.classList.add('hidden');
+        });
+
+        document.querySelectorAll('.room-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const targetRoom = btn.getAttribute('data-room');
+            if (targetRoom === 'online' || targetRoom === 'bot') {
+              state.currentRoom = targetRoom;
+              saveState();
+              renderRoomHeader();
+              renderMessages();
+              els.sidebar.classList.add('-translate-x-full');
+              els.sidebarBackdrop.classList.add('hidden');
+            }
+          });
+        });
+
+        els.passcodeInput.value = state.passcode;
+        els.passcodeInput.addEventListener('input', function () {
+          state.passcode = (els.passcodeInput.value || 'GAKU-101').slice(0, 24);
+          saveState();
+          renderRoomHeader();
+        });
+
+        els.copyPasscodeBtn.addEventListener('click', function () {
+          const text = els.passcodeInput.value.trim() || state.passcode;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () {
+              showToast('合言葉をコピーしました');
+            }).catch(function () {
+              showToast('合言葉: ' + text);
+            });
+          } else {
+            showToast('合言葉: ' + text);
+          }
+        });
+
+        els.randomPasscodeBtn.addEventListener('click', function () {
+          const num = Math.floor(1000 + Math.random() * 9000);
+          const code = 'GAKU-' + num;
+          els.passcodeInput.value = code;
+          state.passcode = code;
+          saveState();
+          renderRoomHeader();
+          showToast('新しい合言葉を作成しました');
+        });
+
+        els.connectOnlineBtn.addEventListener('click', connectOnlineRoom);
+
+        els.voiceCallBtn.addEventListener('click', function () {
+          if (isInVoice) {
+            hangupVoice();
+          } else {
+            startVoiceCall();
+          }
+        });
+
+        els.toggleMuteBtn.addEventListener('click', function () {
+          if (!localStream) return;
+          isMuted = !isMuted;
+          localStream.getAudioTracks().forEach(function (t) {
+            t.enabled = !isMuted;
+          });
+          updateVoiceUI();
+        });
+
+        els.hangupBtn.addEventListener('click', hangupVoice);
+
+        els.openProfileBtn.addEventListener('click', openProfileModal);
+        els.sidebarProfileBtn.addEventListener('click', openProfileModal);
+        els.closeProfileBtn.addEventListener('click', closeProfileModal);
+        els.cancelProfileBtn.addEventListener('click', closeProfileModal);
+        els.saveProfileBtn.addEventListener('click', saveProfileFromModal);
+        els.profileStatusInput.addEventListener('input', updateStatusCount);
+
+        document.querySelectorAll('.emoji-preset').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            tempAvatarDataUrl = '';
+            tempEmoji = btn.textContent.trim();
+            renderAvatarInto(els.previewAvatar, tempAvatarDataUrl, tempEmoji, tempColorClass);
+          });
+        });
+
+        document.querySelectorAll('.color-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            tempColorClass = btn.getAttribute('data-color');
+            updateColorSelection();
+            renderAvatarInto(els.previewAvatar, tempAvatarDataUrl, tempEmoji, tempColorClass);
+          });
+        });
+
+        els.resetAvatarBtn.addEventListener('click', function () {
+          tempAvatarDataUrl = '';
+          renderAvatarInto(els.previewAvatar, tempAvatarDataUrl, tempEmoji, tempColorClass);
+        });
+
+        els.avatarFileInput.addEventListener('change', function () {
+          const file = els.avatarFileInput.files && els.avatarFileInput.files[0];
+          if (!file) return;
+          if (file.size > MAX_IMAGE_BYTES) {
+            showToast('アイコン画像は5MB以下にしてください');
+            els.avatarFileInput.value = '';
+            return;
+          }
+          compressImageFile(file, function (dataUrl) {
+            tempAvatarDataUrl = dataUrl;
+            renderAvatarInto(els.previewAvatar, tempAvatarDataUrl, tempEmoji, tempColorClass);
+          });
+          els.avatarFileInput.value = '';
+        });
+
+        els.pickMediaBtn.addEventListener('click', function () {
+          els.mediaFileInput.click();
+        });
+
+        els.mediaFileInput.addEventListener('change', function () {
+          const file = els.mediaFileInput.files && els.mediaFileInput.files[0];
+          if (file) {
+            handleMediaFile(file);
+          }
+          els.mediaFileInput.value = '';
+        });
+
+        els.toggleStampBtn.addEventListener('click', function () {
+          els.stampPicker.classList.toggle('hidden');
+        });
+
+        els.closeStampBtn.addEventListener('click', function () {
+          els.stampPicker.classList.add('hidden');
+        });
+
+        els.sendBtn.addEventListener('click', sendTextMessage);
+
+        els.messageInput.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            sendTextMessage();
+          }
+        });
+
+        els.messageInput.addEventListener('input', function () {
+          els.messageInput.style.height = 'auto';
+          els.messageInput.style.height = Math.min(els.messageInput.scrollHeight, 112) + 'px';
+
+          if (state.currentRoom === 'online') {
+            sendToPeerAndTabs({
+              kind: 'typing',
+              isTyping: true,
+              name: (state.profile.name || '').trim() || 'あいて'
+            });
+            clearTimeout(typingTimer);
+            typingTimer = setTimeout(function () {
+              sendToPeerAndTabs({ kind: 'typing', isTyping: false });
+            }, 900);
+          }
+        });
+
+        els.exportBtn.addEventListener('click', function () {
+          try {
+            const payload = JSON.stringify({
+              exportedAt: new Date().toISOString(),
+              profile: state.profile,
+              room: state.currentRoom,
+              messages: state.rooms[state.currentRoom] || []
+            }, null, 2);
+            const blob = new Blob([payload], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'gakutalk-' + state.currentRoom + '.json';
+            a.click();
+            setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+            showToast('トーク履歴を保存しました');
+          } catch (err) {
+            showToast('保存に失敗しました');
+          }
+        });
+
+        els.clearRoomBtn.addEventListener('click', function () {
+          openConfirm('現在のルームのトーク履歴を削除しますか？', function () {
+            state.rooms[state.currentRoom] = [];
+            saveState();
+            renderMessages();
+            showToast('トーク履歴を削除しました');
+          });
+        });
+
+        els.closeLightboxBtn.addEventListener('click', function () {
+          els.lightboxModal.classList.add('hidden');
+          els.lightboxContent.innerHTML = '';
+        });
+
+        els.confirmCancelBtn.addEventListener('click', closeConfirm);
+        els.confirmOkBtn.addEventListener('click', function () {
+          const fn = confirmCallback;
+          closeConfirm();
+          if (typeof fn === 'function') fn();
+        });
+      }
+
+      renderProfileUI();
+      renderStampPicker();
+      renderRoomHeader();
+      renderMessages();
+      bindEvents();
+      setupBroadcastChannel();
+    })();
+  </script>
+</body>
+</html>
